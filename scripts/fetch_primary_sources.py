@@ -3,7 +3,9 @@ import os,pathlib,json,re,hashlib,urllib.request,urllib.parse,concurrent.futures
 from lxml import html
 BASE=pathlib.Path(__file__).resolve().parents[1]/'source-cache/all-cache';P=BASE/'primary';P.mkdir(parents=True,exist_ok=True)
 CHECKED=datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-ALLOWLIST=set(json.loads(pathlib.Path(os.environ['INCIDENT_FETCH_URLS']).read_text())) if os.environ.get('INCIDENT_FETCH_URLS') else None
+ORDER=json.loads(pathlib.Path(os.environ['INCIDENT_FETCH_URLS']).read_text()) if os.environ.get('INCIDENT_FETCH_URLS') else None
+ALLOWLIST=set(ORDER) if ORDER is not None else None
+PRIORITY={u:i for i,u in enumerate(ORDER or [])}
 locks={};lock=threading.Lock(); results={};pending={};queued={}
 def fetch(url):
  key=hashlib.sha256(url.encode()).hexdigest()[:24];meta=P/(key+'.json');body=P/(key+'.bin');txt=P/(key+'.txt')
@@ -28,6 +30,10 @@ def fetch(url):
   else:content='';title=''
   valid=len(content)>80 and bool(re.search('不正アクセス|誤送信|誤送付|誤配|漏えい|漏洩|流出|紛失|ランサム|サイバー攻撃|誤廃棄|不正侵入|誤表示|誤掲載|システム障害|サービス停止|マルウェア|ウイルス|改ざん',content))
   result={'url':url,'finalUrl':final,'status':'retrieved' if valid else 'content_unverified','contentType':ct,'sha256':hashlib.sha256(b).hexdigest(),'textFile':txt.name,'title':title,'characters':len(content),'checked':CHECKED}
+  if 'html' in ct:
+   dates=doc.xpath('//meta[@property="article:published_time"]/@content | //meta[@itemprop="datePublished"]/@content | //time[@itemprop="datePublished"]/@datetime')
+   dates={d[:10] for d in dates if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:T.*)?',d)}
+   if len(dates)==1:result['publicationDate']=next(iter(dates))
  except Exception as e:result={'url':url,'status':'failed','error':str(e),'checked':CHECKED}
  tmp=meta.with_suffix('.tmp');tmp.write_text(json.dumps(result,ensure_ascii=False));tmp.replace(meta);return url,result
 with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
@@ -41,7 +47,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
   active={}
   for u in pending:
    h=urllib.parse.urlsplit(u).hostname;active[h]=active.get(h,0)+1
-  for u in list(queued):
+  for u in sorted(queued,key=lambda u:PRIORITY.get(u,0)):
    h=urllib.parse.urlsplit(u).hostname
    if len(pending)<32 and active.get(h,0)<2:
     pending[u]=pool.submit(fetch,u);active[h]=active.get(h,0)+1;queued.pop(u)

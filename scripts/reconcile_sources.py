@@ -27,7 +27,7 @@ for item in sorted(items,key=lambda d:d['key']):
  d=details.get(item['key'],item);org=d['org'];urls=d.get('primaryUrls',[]);a=dict(key=d['key'],organization=org,published=d.get('published',''),inventory=d['inventory'],discovery=d['discovery'],primaryUrls=urls,**{k:d[k] for k in ['dateBasis','identityBasis','indexCause','indexQuantity'] if k in d})
  matches={r['id'] for u in urls for r in byurl[urlkey(u)] if orgkey(org)==orgkey(r['org'])}
  if matches:a.update(result='既存公表記録と照合',recordIds=sorted(matches));audit.append(a);continue
- if not d.get('published') or not re.fullmatch(r'\d{4}-\d{2}(?:-\d{2})?',d['published']):a['result']='公表日確認待ち';audit.append(a);continue
+
  own=[]
  for u in urls:
   if 'github.com/piyokango/SecurityIncidentArchive/' in u:continue # discovery archive is not a primary statement
@@ -43,6 +43,15 @@ for item in sorted(items,key=lambda d:d['key']):
   key=orgkey(org);identity=re.sub(r'[・、,。()（）/]','',norm(identity).lower())
   if len(key)>=3 and key in identity:own.append((u,body,st))
  if not own:a['result']='組織・一次資料本文の確認待ち';audit.append(a);continue
+ if not d.get('published') or not re.fullmatch(r'\d{4}-\d{2}(?:-\d{2})?',d['published']):
+  dates={s.get('publicationDate') for u,b,s in own if s.get('publicationDate')}
+  if len(dates)!=1:a['result']='公表日確認待ち';audit.append(a);continue
+  candidate=next(iter(dates))
+  try:
+   assert datetime.date.fromisoformat(candidate)<=datetime.date.fromisoformat(checked)
+  except (ValueError,AssertionError):a['result']='公表日確認待ち';audit.append(a);continue
+  d=dict(d,published=candidate,dateBasis='当事者資料の公表日メタデータ（機械抽出）')
+  a.update(published=candidate,dateBasis=d['dateBasis'])
  body='\n'.join(x[1] for x in own)
  headings=' '.join(x[2].get('title','') for x in own)
  generic=re.search('プライバシー|個人情報保護方針|個人情報の取り扱い|漏えい防止|漏洩防止|セミナー|利用規約',headings)
@@ -71,8 +80,9 @@ for name in sorted({d['inventory'] for d in items}):
 months=[]
 for month in sorted({a['published'][:7] or '日付未特定' for a in audit}):
  aa=[a for a in audit if (a['published'][:7] or '日付未特定')==month];months.append(dict(month=month,discovered=len(aa),linked=sum(bool(a.get('recordIds')) for a in aa),pending=sum(not a.get('recordIds') for a in aa)))
-manifest=dict(checked=checked,complete=False,completeness='国内の公表全体は母集団不明。下記の情報源の取得済み一覧内の照合状況。独立事故の網羅率ではありません。',discovered=len(items),accounted=len(audit),linked=linked,pending=len(audit)-linked,resultCounts=dict(counts),sources=sources,months=months,primaryRetrieval=dict(collections.Counter(statuses.get(u,{'status':'not_attempted'})['status'] for u in {u for d in details.values() for u in d.get('primaryUrls',[])})),sourceSnapshots=read(CACHE/'source-snapshots.json') if (CACHE/'source-snapshots.json').exists() else {'archiveSnapshot':'cc3cc93c1f191d7bc85a96883452ca176af6e705','checked':'2026-11-07','seoryDataVersion':'2026-11-07T02:20:01.255Z-296518a6404f'})
-evidence={u:{k:v for k,v in statuses.get(u,{'status':'not_attempted'}).items() if k in ['status','sha256','checked','finalUrl','contentType','characters','error']} for u in sorted({u for d in details.values() for u in d.get('primaryUrls',[])})}
+previous=read(ROOT/'dist/reconciliation.json');previous_rows={r['key']:r for r in previous['records']};previous_pending={k for k,r in previous_rows.items() if not r.get('recordIds')};current_pending={r['key'] for r in audit if not r.get('recordIds')};progress=dict(resolved=len(previous_pending-current_pending),newPending=len(current_pending-previous_pending),previousPending=len(previous_pending),newPublications=added,priorChecked=previous.get('checked'),detailedReviewPending=sum(r.get('verification')=='一次資料の機械照合・詳細精査前' for r in records))
+manifest=dict(progress=progress,checked=checked,complete=False,completeness='国内の公表全体は母集団不明。下記の情報源の取得済み一覧内の照合状況。独立事故の網羅率ではありません。',discovered=len(items),accounted=len(audit),linked=linked,pending=len(audit)-linked,resultCounts=dict(counts),sources=sources,months=months,primaryRetrieval=dict(collections.Counter(statuses.get(u,{'status':'not_attempted'})['status'] for u in {u for d in details.values() for u in d.get('primaryUrls',[])})),sourceSnapshots=read(CACHE/'source-snapshots.json') if (CACHE/'source-snapshots.json').exists() else {'archiveSnapshot':'cc3cc93c1f191d7bc85a96883452ca176af6e705','checked':'2026-11-07','seoryDataVersion':'2026-11-07T02:20:01.255Z-296518a6404f'})
+evidence={u:{k:v for k,v in statuses.get(u,{'status':'not_attempted'}).items() if k in ['status','sha256','checked','finalUrl','contentType','characters','error','publicationDate']} for u in sorted({u for d in details.values() for u in d.get('primaryUrls',[])})}
 for name,value in [('primary-evidence.json',dict(checked=checked,urls=evidence)),('data.json',records),('source-manifest.json',manifest),('reconciliation.json',dict(checked=checked,records=audit))]:
  (ROOT/'dist'/name).write_text(json.dumps(value,ensure_ascii=False,separators=(',',':')))
 print(json.dumps(dict(added=added,total=len(records),**{k:manifest[k] for k in ['discovered','linked','pending','resultCounts']}),ensure_ascii=False))

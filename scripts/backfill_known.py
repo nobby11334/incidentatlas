@@ -15,7 +15,9 @@ assert len(items)==len({x['key'] for x in items})
 for name,value in [('inventory.json',items),('details.json',items),('details-complete.json',{'expected':len(items),'processed':len(items)})]:(P/name).write_text(json.dumps(value,ensure_ascii=False))
 manifest=read(ROOT/'dist/source-manifest.json')
 if manifest.get('sourceSnapshots') and not (P/'source-snapshots.json').exists():(P/'source-snapshots.json').write_text(json.dumps(manifest['sourceSnapshots']))
-targets=sorted({u for r in ledger for u in r.get('primaryUrls',[])})
+evidence=read(ROOT/'dist/primary-evidence.json')['urls']
+pending_urls={u for r in ledger if not r.get('recordIds') for u in r.get('primaryUrls',[])}
+targets=sorted({u for r in ledger for u in r.get('primaryUrls',[])},key=lambda u:(evidence.get(u,{}).get('checked',''),u not in pending_urls,u))
 (P/'fetch-urls.json').write_text(json.dumps(targets));(P/'ledger-baseline.json').write_text(json.dumps(read(ROOT/'dist/reconciliation.json'),ensure_ascii=False));baseline=read(ROOT/'dist/data.json');(P/'baseline.json').write_text(json.dumps(baseline,ensure_ascii=False))
 print('Known unresolved publications',sum(not r.get('recordIds') for r in ledger),'primary URLs to retry',len(targets),flush=True)
 try:subprocess.run(['python','scripts/fetch_primary_sources.py'],cwd=ROOT,env={**os.environ,'INCIDENT_FETCH_URLS':str(P/'fetch-urls.json')},timeout=720,check=True)

@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - scripts/backfill_known.py
+      - scripts/reconcile_sources.py
+      - scripts/fetch_primary_sources.py
       - scripts/discover_more.py
       - sources/**
       - scripts/merge_publications.py
